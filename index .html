@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Mapa de Ações — TPM / AM Pillar</title>
+<style>
+  :root{
+    --bg:#f4f6f9; --line:#c7d0db; --text:#1b2430; --text-dim:#64707e;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    height:100%;overflow:hidden;}
+  .app{display:flex;flex-direction:column;height:100vh;}
+
+  header{padding:14px 26px;border-bottom:1px solid var(--line);background:#fff;flex-shrink:0;
+    display:flex;align-items:center;justify-content:space-between;}
+  header h1{margin:0;font-size:19px;font-weight:700;}
+  header .sub{font-size:12.5px;color:var(--text-dim);margin-top:2px;}
+  .reset{border:1px solid var(--line);background:#fff;color:var(--text-dim);
+    padding:9px 18px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;}
+  .reset:hover{border-color:#0f766e;color:#0f766e;}
+
+  .canvas-wrap{flex:1;position:relative;overflow:hidden;
+    background-image:linear-gradient(rgba(15,23,32,0.045) 1px,transparent 1px),
+                      linear-gradient(90deg,rgba(15,23,32,0.045) 1px,transparent 1px);
+    background-size:34px 34px;}
+  svg{width:100%;height:100%;display:block;}
+
+  .col-label{font-size:13px;font-weight:700;letter-spacing:1.5px;fill:var(--text-dim);text-transform:uppercase;}
+  .brace-label{font-size:17px;font-weight:800;fill:var(--text);}
+
+  .node-box{cursor:pointer;transition:opacity .25s ease;}
+  .node-box rect{transition:all .2s ease;filter:drop-shadow(0 1px 3px rgba(20,30,45,0.15));}
+  .node-box text{pointer-events:none;font-weight:600;fill:var(--text);}
+  .node-box.area text{fill:#12181f;font-weight:800;}
+
+  path.link{fill:none;stroke-width:2.6;opacity:0.55;transition:all .25s ease;}
+  path.link.dim{opacity:0.05;}
+  path.link.hi{opacity:1;stroke-width:5;}
+
+  .node-box.dim{opacity:0.22;}
+  .node-box.hi rect{filter:drop-shadow(0 0 9px currentColor) drop-shadow(0 2px 4px rgba(0,0,0,0.2));stroke-width:3.5;}
+
+  .node-box:hover rect{stroke-width:2.6;}
+
+  .orphan rect{fill:#ffffff;stroke:#c7d0db;}
+  .orphan text{fill:var(--text);font-weight:600;}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <h1>Mapa de Ações por Área da Fábrica</h1>
+      <div class="sub">Clique em uma ação, área ou pessoa para destacar as conexões</div>
+    </div>
+    <button class="reset" id="resetBtn">Limpar seleção</button>
+  </header>
+  <div class="canvas-wrap">
+    <svg id="svg" viewBox="0 0 1600 1020" preserveAspectRatio="xMidYMid meet"></svg>
+  </div>
+</div>
+
+<script>
+/* ===================== DATA — extraído do board Miro ===================== */
+const AREAS = [
+  {id:'confiabilidade', label:'Confiabilidade',   color:'#4C8FCB'},
+  {id:'linetrio',       label:'Line Trio',         color:'#D9524B'},
+  {id:'felipe',         label:'Felipe Maçais',     color:'#3E77B0'},
+  {id:'performance',    label:'Performance / IWS', color:'#E08E45'},
+  {id:'operadores',     label:'Operadores',        color:'#3FAE64'},
+  {id:'qualidade',      label:'Qualidade',         color:'#DB4E9E'},
+  {id:'rh',             label:'R.H.',              color:'#D8BC2E'},
+  {id:'supervisores',   label:'Supervisores',      color:'#8C6EDB'},
+  {id:'saude',          label:'Saúde',             color:'#4FAE7E'},
+];
+
+const LEFT = [
+  {id:'sistema',       label:'Sistema (SAP/Tango)'},
+  {id:'perdas',        label:'Perdas'},
+  {id:'linetrio_t',    label:'Line Trio'},
+  {id:'eficiencia',    label:'Eficiência'},
+  {id:'iws',           label:'IWS'},
+  {id:'desvios',       label:'Desvios Comportamentais'},
+  {id:'investigacoes', label:'Investigações'},
+  {id:'verificacao',   label:'Verificação Interna'},
+  {id:'supervisores_t',label:'Supervisores'},
+  {id:'contratacoes',  label:'Contratações Operação'},
+  {id:'motivacao',     label:'Motivação do Time'},
+  {id:'feedback',      label:'Feedback Operação'},
+  {id:'turnover',      label:'Turnover'},
+  {id:'operadores_t',  label:'Operadores'},
+  {id:'absenteismo',   label:'Absenteísmo'},
+];
+
+const RIGHT = [
+  {id:'fimproducao',      label:'Fim de Produção'},
+  {id:'matrix',           label:'Matrix', orphan:true},
+  {id:'projetos',         label:'Projetos / Testes'},
+  {id:'wpi',              label:'WPI', orphan:true},
+  {id:'supervisao_escala',label:'Supervisão – Escala D', orphan:true},
+  {id:'desvio_dosagem',   label:'Desvio de Dosagem'},
+  {id:'loto',             label:'Loto', orphan:true},
+];
+
+const LINKS_L = [
+  ['perdas','linetrio'],['perdas','confiabilidade'],
+  ['linetrio_t','felipe'],['linetrio_t','performance'],
+  ['eficiencia','felipe'],['eficiencia','supervisores'],['eficiencia','operadores'],['eficiencia','linetrio'],
+  ['iws','performance'],['iws','felipe'],
+  ['desvios','linetrio'],['desvios','performance'],['desvios','rh'],['desvios','supervisores'],
+  ['investigacoes','operadores'],['investigacoes','performance'],['investigacoes','qualidade'],
+  ['verificacao','qualidade'],['verificacao','operadores'],['verificacao','supervisores'],
+  ['supervisores_t','felipe'],['supervisores_t','rh'],['supervisores_t','performance'],
+  ['contratacoes','supervisores'],['contratacoes','rh'],
+  ['motivacao','rh'],['motivacao','supervisores'],
+  ['feedback','rh'],['feedback','supervisores'],
+  ['turnover','supervisores'],['turnover','rh'],
+  ['operadores_t','supervisores'],
+  ['absenteismo','supervisores'],['absenteismo','rh'],['absenteismo','saude'],
+  ['sistema','confiabilidade'],
+];
+
+const LINKS_R = [
+  ['linetrio','desvio_dosagem'],['linetrio','fimproducao'],
+  ['felipe','fimproducao'],['felipe','projetos'],
+  ['qualidade','desvio_dosagem'],
+  ['operadores','desvio_dosagem'],
+  ['supervisores','desvio_dosagem'],['supervisores','fimproducao'],
+];
+
+/* ===================== LAYOUT ===================== */
+const W=1600,H=1020;
+const colX = {left:140, area:730, right:1340};
+const nodeW = {left:230, area:190, right:230};
+const nodeH = 40;
+
+function layoutColumn(items,x,w){
+  const n=items.length, top=70, bottom=H-30;
+  const step=(bottom-top)/(n-1||1);
+  items.forEach((it,i)=>{ it.x=x; it.y = n===1? (top+bottom)/2 : top+i*step; it.w=w; });
+}
+layoutColumn(LEFT, colX.left, nodeW.left);
+layoutColumn(AREAS, colX.area, nodeW.area);
+layoutColumn(RIGHT, colX.right, nodeW.right);
+
+const byId = {};
+[...LEFT,...AREAS,...RIGHT].forEach(n=>byId[n.id]=n);
+
+/* ===================== SVG BUILD ===================== */
+const svg = document.getElementById('svg');
+const NS='http://www.w3.org/2000/svg';
+function el(tag,attrs){ const e=document.createElementNS(NS,tag); for(const k in attrs) e.setAttribute(k,attrs[k]); return e; }
+function bezier(x1,y1,x2,y2){ const dx=(x2-x1)*0.5; return `M ${x1},${y1} C ${x1+dx},${y1} ${x2-dx},${y2} ${x2},${y2}`; }
+
+svg.appendChild(Object.assign(el('text',{x:colX.left, y:44, class:'col-label'}),{textContent:'AÇÕES — FELIPE MAÇAIS'}));
+svg.appendChild(Object.assign(el('text',{x:colX.area+nodeW.area/2, y:44, class:'col-label', 'text-anchor':'middle'}),{textContent:'ÁREAS DA FÁBRICA'}));
+svg.appendChild(Object.assign(el('text',{x:colX.right+nodeW.right, y:44, class:'col-label', 'text-anchor':'end'}),{textContent:'AÇÕES / RESULTADOS — JEFF'}));
+
+const linkLayer = el('g');
+const nodeLayer = el('g');
+svg.appendChild(linkLayer);
+svg.appendChild(nodeLayer);
+
+const linkEls = [];
+function drawLinks(list){
+  list.forEach(([a,b])=>{
+    const A=byId[a], B=byId[b];
+    const col = AREAS.includes(A) ? A.color : B.color;
+    const x1 = A.x + A.w, y1 = A.y + nodeH/2;
+    const x2 = B.x, y2 = B.y + nodeH/2;
+    const p = el('path',{class:'link', d:bezier(x1,y1,x2,y2), stroke:col});
+    linkLayer.appendChild(p);
+    linkEls.push({el:p, from:a, to:b});
+  });
+}
+drawLinks(LINKS_L);
+drawLinks(LINKS_R);
+
+const nodeEls = {};
+function drawNode(n, kind){
+  const isArea = kind==='area';
+  const g = el('g',{class:'node-box'+(isArea?' area':'')+(n.orphan?' orphan':'')});
+  const h = nodeH;
+  const rect = el('rect',{x:n.x, y:n.y, width:n.w, height:h, rx: isArea?20:8,
+      fill: isArea? n.color : '#ffffff', stroke: isArea? n.color : '#c7d0db', 'stroke-width': isArea?2:1.4});
+  if(isArea){ rect.setAttribute('fill', n.color+'2e'); }
+  g.appendChild(rect);
+  const label = el('text',{x:n.x+n.w/2, y:n.y+h/2+5, 'text-anchor':'middle', 'font-size': isArea?15:13.5});
+  label.textContent = n.label;
+  g.appendChild(label);
+  g.style.color = isArea ? n.color : '#334155';
+  nodeLayer.appendChild(g);
+  nodeEls[n.id] = {g, data:n};
+  g.addEventListener('click', ()=>onNodeClick(n.id));
+}
+LEFT.forEach(n=>drawNode(n,'left'));
+AREAS.forEach(n=>drawNode(n,'area'));
+RIGHT.forEach(n=>drawNode(n,'right'));
+
+svg.appendChild(Object.assign(el('text',{x:colX.left-95, y:H/2, class:'brace-label', 'text-anchor':'middle', transform:`rotate(-90 ${colX.left-95} ${H/2})`}),{textContent:'FELIPE MAÇAIS'}));
+svg.appendChild(Object.assign(el('text',{x:colX.right+nodeW.right+95, y:H/2, class:'brace-label', 'text-anchor':'middle', transform:`rotate(90 ${colX.right+nodeW.right+95} ${H/2})`}),{textContent:'JEFF'}));
+
+/* ===================== INTERACTION ===================== */
+let selected=null;
+
+function clearSelection(){
+  selected=null;
+  Object.values(nodeEls).forEach(({g})=>g.classList.remove('hi','dim'));
+  linkEls.forEach(l=>l.el.classList.remove('hi','dim'));
+}
+
+function onNodeClick(id){
+  if(selected===id){ clearSelection(); return; }
+  selected=id;
+  const connected = new Set([id]);
+  linkEls.forEach(l=>{ if(l.from===id||l.to===id){ connected.add(l.from); connected.add(l.to);} });
+  Object.entries(nodeEls).forEach(([nid,{g}])=>{
+    g.classList.toggle('hi', connected.has(nid));
+    g.classList.toggle('dim', !connected.has(nid));
+  });
+  linkEls.forEach(l=>{
+    const rel = l.from===id||l.to===id;
+    l.el.classList.toggle('hi', rel);
+    l.el.classList.toggle('dim', !rel);
+  });
+}
+
+document.getElementById('resetBtn').addEventListener('click', clearSelection);
+</script>
+</body>
+</html>
